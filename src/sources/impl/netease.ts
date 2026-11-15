@@ -20,6 +20,18 @@ import type {RuntimePlaylist} from "@/sources/playlist";
 import {proceedLrcText} from "@/utils/u";
 import { Loader } from "@/utils/v2/loader";
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function neteaseAPIError(method: string, response: Record<string, unknown>, fallback = '接口请求失败') {
+  const code = typeof response.code === 'number' || typeof response.code === 'string'
+    ? ` (${response.code})` : '';
+  const message = [response.message, response.msg]
+    .find((value): value is string => typeof value === 'string' && !!value.trim()) ?? fallback;
+  return new Error(`[netease] ${method}${code}：${message}`);
+}
+
 class NeteaseSource extends MusicSource {
   id = "netease";
   name = "网易云";
@@ -27,8 +39,13 @@ class NeteaseSource extends MusicSource {
     get: (target, prop) => {
       return async (...args: any[]) => {
         const cookie = this.ctx.storage.get<string>('auth');
-        const resp = await (window as any).NeteaseAPI.call(prop, { cookie, timestamp: (new Date()).getTime(), ...args[0] });
-        return {code: resp.code, ...resp.body};
+        const method = String(prop);
+        const resp = await window.NeteaseAPI.call(method, { cookie, timestamp: (new Date()).getTime(), ...args[0] });
+        if (!isRecord(resp)) throw new Error(`[netease] ${method}：接口响应格式异常`);
+        if (resp.error === true) throw neteaseAPIError(method, resp);
+        if (!isRecord(resp.body)) throw new Error(`[netease] ${method}：接口响应正文异常`);
+        // QR 登录的 800～803 等业务状态交给调用方处理。
+        return resp.body;
       };
     }
   }) as typeof window['NeteaseAPIProxy'];
@@ -322,14 +339,16 @@ class NeteaseSource extends MusicSource {
   }
 
   async checkSongPlayable(ref: SourceEntityRef): Promise<SongPlayable> {
-    const res = await this.API.check_music({
+    const res: Record<string, unknown> = await this.API.check_music({
       id: ref.symbol,
       br: 999000
     })
-    return {
-      playable: res.success,
-      reason: res.message,
-    }
+    if (res.code !== 200) throw neteaseAPIError('check_music', res);
+    if (typeof res.success !== 'boolean') throw new Error('[netease] check_music：歌曲可用性响应格式异常');
+    return res.success ? { playable: true } : {
+      playable: false,
+      reason: typeof res.message === 'string' && res.message ? res.message : '网易云返回歌曲不可播放',
+    };
   }
 
   async resolveLyric(ref: SourceEntityRef): Promise<ResolvedLyric> {
@@ -393,20 +412,47 @@ class NeteaseSource extends MusicSource {
       }),
       this.API.song_url_v1({
         id: song.symbol,
-        level: 'exhigh' as any,
+        level: 'exhigh',
       })
     ])
     if (urlR.status === 'rejected') {
       throw new Error(`[${this.id}] 播放链接获取失败: ${urlR.reason instanceof Error ? urlR.reason.message : urlR.reason}`)
     }
-    const detailD = detailR.status === 'fulfilled' ? (detailR.value as any).songs[0] : null;
-    const urlD = (urlR.value as any).data[0];
-    if (!urlD.url) throw new Error(`[${this.id}] 无法获取播放地址 #${song.symbol}`)
+    const urlBody: Record<string, unknown> = urlR.value;
+    if (urlBody.code !== 200) throw neteaseAPIError('song_url_v1', urlBody);
+    if (!Array.isArray(urlBody.data)) throw new Error('[netease] song_url_v1：播放地址响应格式异常');
+    const urlD: unknown = urlBody.data[0];
+    if (!isRecord(urlD)) throw new Error(`[netease] song_url_v1：未返回歌曲 #${song.symbol} 的播放地址`);
+    if (urlD.code !== undefined && urlD.code !== 200) {
+      throw neteaseAPIError('song_url_v1', urlD, `歌曲 #${song.symbol} 暂不可播放`);
+    }
+    if (typeof urlD.url !== 'string' || !urlD.url.trim()) {
+      throw new Error(`[netease] song_url_v1：歌曲 #${song.symbol} 暂无可用播放地址，请确认歌曲在网易云中可播放`);
+    }
+
+    // 播放地址有效时，详情加载失败只影响补充信息，不应阻断播放。
+    let detailD: Record<string, unknown> | undefined;
+    if (detailR.status === 'fulfilled') {
+      const detailBody: Record<string, unknown> = detailR.value;
+      if (detailBody.code === 200 && Array.isArray(detailBody.songs) && isRecord(detailBody.songs[0])) {
+        detailD = detailBody.songs[0];
+      } else {
+        console.warn(neteaseAPIError('song_detail', detailBody, '歌曲详情数据异常，继续使用现有信息').message);
+      }
+    } else {
+      const reason = detailR.reason instanceof Error ? detailR.reason.message : String(detailR.reason);
+      console.warn(`[netease] 歌曲 #${song.symbol} 详情加载失败，继续使用现有信息：${reason}`);
+    }
+    const singer = Array.isArray(detailD?.ar)
+      ? detailD.ar.filter(isRecord).map(artist => artist.name)
+        .filter((name): name is string => typeof name === 'string').join(' & ')
+      : undefined;
+    const album = isRecord(detailD?.al) ? detailD.al : undefined;
     return {
       url: urlD.url,
-      title: detailD?.name,
-      singer: detailD?.ar?.map((a: any) => a.name).join(' & '),
-      pic: detailD?.al?.picUrl,
+      title: typeof detailD?.name === 'string' ? detailD.name : song.title,
+      singer: singer || song.singer,
+      pic: typeof album?.picUrl === 'string' ? album.picUrl : song.pic,
     }
   }
 

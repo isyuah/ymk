@@ -11,7 +11,7 @@
     "preview": "vite preview",
     "build-only": "vite build",
     "type-check": "vue-tsc --build --force",
-    "test": "node --test tests/player-controller.test.cjs tests/startup.test.cjs tests/bilibili.test.cjs tests/custom-lyric.test.cjs",
+    "test": "node --test tests/player-controller.test.cjs tests/startup.test.cjs tests/bilibili.test.cjs tests/custom-lyric.test.cjs tests/netease.test.cjs",
     "package": "electron-forge package",
     "make": "electron-forge make",
     "debug": "npm-run-all --parallel dev start",

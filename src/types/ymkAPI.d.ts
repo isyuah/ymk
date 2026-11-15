@@ -1,13 +1,19 @@
 import type * as NeteaseAPI from 'NeteaseCloudMusicApi';
+
+// IPC 传输音质字符串，SDK 的 const enum 没有对应的运行时对象。
+type NeteasePlaybackParams = Omit<Parameters<typeof NeteaseAPI.song_url_v1>[0], 'level'> & {
+  level: `${NeteaseAPI.SoundQualityType}`;
+};
+
 declare global {
   interface Window {
     ymkAPI: ymkInterface;
     NeteaseAPI: {
-      call: (funcName: string, ...args: any[]) => Promise<any>;
+      call: (funcName: string, ...args: any[]) => Promise<unknown>;
     };
     NeteaseAPIProxy: {
       [K in keyof typeof NeteaseAPI]: typeof NeteaseAPI[K] extends (...args: infer P) => any
-          ? (...args: P) => Promise<any>
+          ? (...args: K extends 'song_url_v1' ? [NeteasePlaybackParams] : P) => Promise<any>
           : never;
     };
   }

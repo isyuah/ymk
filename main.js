@@ -8,6 +8,7 @@ import express from "express";
 import process from 'process';
 import axios from "axios";
 import {initTray} from "./utils/tray.js";
+import {invokeNeteaseAPI} from "./utils/netease.js";
 import * as NeteaseAPIModules from 'NeteaseCloudMusicApi';
 const NeteaseAPI = NeteaseAPIModules.default;
 import {
@@ -208,18 +209,7 @@ if (!gotTheLock) {
         });
 
         ipcMain.handle('NeteaseAPIProxy', async (event, {funcName, args}) => {
-            if (typeof NeteaseAPI[funcName] === 'function') {
-                try {
-                    return await NeteaseAPI[funcName](...args);
-                } catch (e) {
-                    return {
-                        error: true,
-                        message: e.message
-                    }
-                }
-            }
-            console.warn(`NeteaseAPI[${funcName}] not found`);
-            throw new Error(`NeteaseAPI[${funcName}] not found`);
+            return invokeNeteaseAPI(NeteaseAPI, funcName, args);
         })
 
         ipcMain.on('minimize', () => mainWindow.minimize());
