@@ -19,3 +19,5 @@ onlyBuiltDependencies:
 
 nodeLinker: hoisted
 blockExoticSubdeps: false
+minimumReleaseAgeExclude:
+  - NeteaseCloudMusicApi@4.33.0

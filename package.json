@@ -23,7 +23,7 @@
     "prepare": "husky"
   },
   "dependencies": {
-    "NeteaseCloudMusicApi": "^4.31.0",
+    "NeteaseCloudMusicApi": "^4.33.0",
     "axios": "^1.15.0",
     "big-integer": "^1.6.52",
     "crypto-js": "^4.2.0",
