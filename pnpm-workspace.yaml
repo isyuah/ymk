@@ -6,16 +6,11 @@ packages:
 allowBuilds:
   core-js: true
   electron: true
+  # electron-builder 的 Squirrel 依赖，NSIS 构建无需运行其安装脚本。
+  electron-winstaller: false
   es5-ext: true
   esbuild: true
   vue-demi: true
-
-onlyBuiltDependencies:
-  - core-js
-  - electron
-  - es5-ext
-  - esbuild
-  - vue-demi
 
 nodeLinker: hoisted
 blockExoticSubdeps: false

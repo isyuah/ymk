@@ -79,6 +79,8 @@ Yumuzk 是一个基于 **Electron + Vue 3 + Vite + TypeScript** 的桌面音乐�
 
 ### 安装依赖
 
+推荐使用 Node.js 24 LTS 进行开发和打包。
+
 ```bash
 pnpm install
 ```
@@ -92,10 +94,19 @@ pnpm install
 | `pnpm debug` | 同时启动 Vite 和 Electron，适合本地联调 |
 | `pnpm build-only` | 构建前端资源 |
 | `pnpm package` | 执行 Electron Forge package |
-| `pnpm make` | 执行 Electron Forge make |
+| `pnpm make` | Windows 生成 NSIS 安装包，其他平台执行 Electron Forge make（需先构建前端资源） |
 | `pnpm build` | 依次执行 `sdk:build -> build-only -> make`（与 CI 一致） |
 
 开发模式下主窗口会加载 `http://localhost:5201`；打包模式下加载本地 `dist/index.html`。桌面歌词窗口对应单独的 `lyric.html` 构建入口。
+
+### Windows 安装包
+
+在 Windows 上执行 `pnpm build`，会先由 Forge 打包应用，再生成当前架构的 NSIS 安装包：
+
+- 安装包：`release/make/nsis/Yumuzk-<版本>-<架构>-Setup.exe`
+- 解包应用：`release/nsis-package/Yumuzk-win32-<架构>/`
+
+安装向导支持选择安装目录，并创建快捷方式、卸载程序及 `yumuzk://` 协议关联。卸载时保留用户数据目录。构建命令仅生成本地产物。
 
 ## 项目结构
 

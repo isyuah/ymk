@@ -1,6 +1,7 @@
 {
   "name": "yumuzk",
   "version": "0.0.1",
+  "description": "Yumuzk Music Player",
   "private": true,
   "type": "module",
   "main": "main.js",
@@ -13,7 +14,7 @@
     "type-check": "vue-tsc --build --force",
     "test": "node --test tests/player-controller.test.cjs tests/startup.test.cjs tests/bilibili.test.cjs tests/custom-lyric.test.cjs tests/netease.test.cjs",
     "package": "electron-forge package",
-    "make": "electron-forge make",
+    "make": "node tools/make.mjs",
     "debug": "npm-run-all --parallel dev start",
     "build": "pnpm sdk:build && pnpm build-only && pnpm make",
     "lint:ox": "oxlint . --fix",
@@ -54,6 +55,7 @@
   },
   "devDependencies": {
     "@electron-forge/cli": "^7.10.2",
+    "@electron-forge/core": "7.11.1",
     "@electron-forge/maker-deb": "^7.10.2",
     "@electron-forge/maker-zip": "^7.10.2",
     "@tsconfig/node20": "^20.1.6",
@@ -68,6 +70,7 @@
     "@vue/tsconfig": "^0.5.1",
     "@yumuzk/plugin-api": "workspace:*",
     "electron": "^41.2.1",
+    "electron-builder": "26.0.12",
     "eslint": "^10.4.0",
     "eslint-plugin-vue": "^10.9.1",
     "husky": "9.1.6",

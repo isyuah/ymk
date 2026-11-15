@@ -6,6 +6,10 @@
       name: 'Yumuzk',
       executableName: 'Yumuzk',
       icon: "./logo",
+      win32metadata: {
+        CompanyName: 'Yumuzk',
+        FileDescription: 'Yumuzk Music Player',
+      },
       protocols: [
         {
           name: 'Yumuzk URL',
@@ -60,6 +64,7 @@
           /^\/tsconfig\.json$/,
           /^\/README\.md$/,
           /^\/pnpm-lock\.yaml$/,
+          /^\/pnpm-workspace\.yaml$/,
           /^\/env\.d\.ts$/,
           /^\/vite\.config\.ts$/,
           /^\/vite\.config\.ts\.timestamp-[^/]+\.mjs$/,
