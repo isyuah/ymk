@@ -261,7 +261,6 @@ import simplebar from "simplebar-vue";
 import 'simplebar-vue/dist/simplebar.min.css'
 import Pagination from '@/components/Pagination.vue'
 import DSelect from '@/components/DSelect.vue'
-import emitter from "@/emitter";
 import AddToPlaylistDialog from "@/components/Dialogs/AddToPlaylistDialog.vue";
 import {showDialog} from "@/utils/dialog";
 import {showContextMenu} from "@/utils/contextMenu";
@@ -270,6 +269,7 @@ import type {SongBase, SourceEntityRef, SearchAlbumItem, SearchArtistItem, Searc
 import {SourceEntityType} from "@/sources/musicSource";
 import type {RuntimePlaylist} from "@/sources/playlist";
 import {navigateToPlaylistDetail, navigateToAlbumDetail, navigateToArtistDetail} from "@/utils/v2/playlist";
+import {PlayerCommandOrigin, playerController} from "@/player/controller";
 
 // --- 防抖 ---
 function debounce(fn: Function, delay: number) {
@@ -440,7 +440,9 @@ async function doSearch(query: string, page: number) {
 }
 
 // --- 播放 & 右键菜单 ---
-function tryPlaySong(song: SongBase) { emitter.emit('playSongV2', song, true); }
+function tryPlaySong(song: SongBase) {
+  void playerController.play(song, {origin: PlayerCommandOrigin.UI});
+}
 
 function onSongContextMenu(e: MouseEvent, song: SongBase) {
   showContextMenu<{ song: SongBase }>({
@@ -448,11 +450,13 @@ function onSongContextMenu(e: MouseEvent, song: SongBase) {
     items: [
       {
         title: '播放',
-        action: ({ song }) => emitter.emit('playSongV2', song),
+        action: ({ song }) => playerController.play(song, {origin: PlayerCommandOrigin.UI}),
       },
       {
         title: '添加到歌单',
-        action: ({ song }) => showDialog(AddToPlaylistDialog, { song }),
+        action: ({ song }) => {
+          showDialog(AddToPlaylistDialog, { song });
+        },
       },
     ],
     args: { song },

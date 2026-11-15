@@ -143,7 +143,7 @@ import '@/assets/anim.css'
 import { watch, computed, useTemplateRef } from 'vue';
 import FullPlay from '@/pages/FullPlay.vue'
 import Playbar from '@/pages/Playbar.vue'
-import emitter from '@/emitter';
+import {PlayerCommandOrigin, playerController} from '@/player/controller';
 const {exit, minimize} = window.ymkAPI
 const player = usePlayerStore();
 const videoBg = useTemplateRef('videoBg')
@@ -166,12 +166,16 @@ if ("mediaSession" in navigator) {
     title: "",
     artist: ""
   });
-  navigator.mediaSession.setActionHandler("play", () => player.config.status = 'play');
-  navigator.mediaSession.setActionHandler("pause", () => player.config.status = 'pause');
-  navigator.mediaSession.setActionHandler("seekbackward", (e) => console.log('$seekB', e));
-  navigator.mediaSession.setActionHandler("seekforward", (e) => console.log('$seekF', e));
-  navigator.mediaSession.setActionHandler("previoustrack", () => emitter.emit('playPrevSong'));
-  navigator.mediaSession.setActionHandler("nexttrack", () => emitter.emit('playNextSong'))
+  navigator.mediaSession.setActionHandler("play", () => playerController.resume(PlayerCommandOrigin.MediaSession));
+  navigator.mediaSession.setActionHandler("pause", () => playerController.pause(PlayerCommandOrigin.MediaSession));
+  navigator.mediaSession.setActionHandler("seekbackward", event => {
+    playerController.seek(player.config.curTimeNum - (event.seekOffset ?? 10), PlayerCommandOrigin.MediaSession)
+  });
+  navigator.mediaSession.setActionHandler("seekforward", event => {
+    playerController.seek(player.config.curTimeNum + (event.seekOffset ?? 10), PlayerCommandOrigin.MediaSession)
+  });
+  navigator.mediaSession.setActionHandler("previoustrack", () => playerController.previous(PlayerCommandOrigin.MediaSession));
+  navigator.mediaSession.setActionHandler("nexttrack", () => playerController.next(PlayerCommandOrigin.MediaSession))
 }
 const runtimeData = useRuntimeDataStore()
 const loadingStore = useLoadingStore()

@@ -8,6 +8,7 @@ import {
   type ResolvedPlaylist,
   type SearchArtistItem,
   type SongBase,
+  type SongLyricItem,
   type SongPlayable,
   type SourceCapabilityMap,
   type SourceEntityRef,
@@ -22,7 +23,7 @@ import QRCode from "qrcode";
 const PROXY_URL = "http://localhost:35652/";
 const NAV_URL = "https://api.bilibili.com/x/web-interface/nav";
 const VIEW_URL = "https://api.bilibili.com/x/web-interface/view";
-const PLAYER_V2_URL = "https://api.bilibili.com/x/player/v2";
+const PLAYER_V2_URL = "https://api.bilibili.com/x/player/wbi/v2";
 const PLAYURL_URL = "https://api.bilibili.com/x/player/wbi/playurl";
 const FAV_LIST_URL = "https://api.bilibili.com/x/v3/fav/resource/list";
 const SEARCH_TYPE_URL = "https://api.bilibili.com/x/web-interface/wbi/search/type";
@@ -71,6 +72,24 @@ function encWbi(
 interface BiliExtra {
   p?: number;
   expandAll?: boolean;
+}
+
+interface BiliVideo {
+  bvid: string;
+  aid: number;
+  cid: number;
+  title?: string;
+  pic?: string;
+  owner?: { name?: string };
+  duration?: number;
+  pages?: { cid: number; duration?: number }[];
+}
+
+interface BiliSubtitle {
+  lan?: string;
+  ai_type?: number;
+  type?: number;
+  subtitle_url?: string;
 }
 
 interface ProxyReq {
@@ -309,21 +328,42 @@ class BilibiliSource extends MusicSource {
     return this.cachedMid;
   }
 
-  async resolvePlayback(song: SourceEntityRef<BiliExtra>): Promise<ResolvedPlayback> {
-    const view = await this.proxy<any>({
+  private async getVideoPart(ref: SourceEntityRef<BiliExtra>) {
+    const p = ref.extra?.p ?? 1;
+    if (!Number.isSafeInteger(p) || p < 1) {
+      throw new Error("Bilibili 分 P 必须为正整数");
+    }
+    const view = await this.proxy<{ code: number; message?: string; data?: BiliVideo }>({
       url: VIEW_URL,
       method: "get",
-      params: { bvid: song.symbol },
+      params: { bvid: ref.symbol },
     });
     const data = view?.data;
-    if (!data) throw new Error(`[bilibili] 获取视频信息失败 ${song.symbol}`);
+    if (view?.code !== 0 || !data) {
+      throw new Error(`Bilibili 获取视频信息失败：${view?.message ?? "无视频数据"}`);
+    }
+    if (data.bvid !== ref.symbol || !Number.isSafeInteger(data.aid) || data.aid <= 0) {
+      throw new Error("Bilibili 视频信息与请求不匹配");
+    }
+    const pages = Array.isArray(data.pages) ? data.pages : [];
+    const page = pages[p - 1];
+    // 缺少分 P 列表时只允许使用视频自身的默认分 P，不能把 P2 回退到 P1。
+    const cid = page?.cid ?? (p === 1 && !pages.length ? data.cid : undefined);
+    if (!Number.isSafeInteger(cid) || !cid || cid <= 0) {
+      throw new Error(`Bilibili 找不到分 P ${p}`);
+    }
+    const duration = page?.duration ?? (pages.length <= 1 ? data.duration : undefined);
+    return {
+      data,
+      cid,
+      duration: typeof duration === "number" && Number.isFinite(duration) && duration > 0
+        ? duration
+        : undefined,
+    };
+  }
 
-    const p = song.extra?.p;
-    const cid =
-      p !== undefined && Array.isArray(data.pages)
-        ? data.pages[p - 1]?.cid
-        : data.cid;
-    if (!cid) throw new Error(`[bilibili] 找不到 cid (bvid=${song.symbol}, p=${p})`);
+  async resolvePlayback(song: SourceEntityRef<BiliExtra>): Promise<ResolvedPlayback> {
+    const { data, cid } = await this.getVideoPart(song);
 
     const par: Record<string, any> = {
       bvid: song.symbol,
@@ -418,76 +458,65 @@ class BilibiliSource extends MusicSource {
   }
 
   async resolveLyric(ref: SourceEntityRef<BiliExtra>): Promise<ResolvedLyric> {
-    try {
-      const auth = this.ctx.storage.get<string[]>("auth");
-      if (!auth?.length) return {};
+    const auth = this.ctx.storage.get<string[]>("auth");
+    if (!auth?.length) return {};
 
-      const view = await this.proxy<any>({
-        url: VIEW_URL,
-        method: "get",
-        params: { bvid: ref.symbol },
-      });
-      const data = view?.data;
-      if (!data) return {};
-
-      const p = ref.extra?.p;
-      const cid =
-        p !== undefined && Array.isArray(data.pages)
-          ? data.pages[p - 1]?.cid
-          : data.cid;
-      if (!cid) return {};
-
-      const playerR = await this.proxy<any>({
-        url: PLAYER_V2_URL,
-        method: "get",
-        params: { bvid: ref.symbol, cid },
-      });
-
-      const subtitles = playerR?.data?.subtitle?.subtitles;
-      if (!subtitles?.length) return {};
-
-      const subtitleUrl: string | undefined = subtitles[0].subtitle_url;
-      if (!subtitleUrl) return {};
-
-      const fullUrl = subtitleUrl.startsWith("//") ? "https:" + subtitleUrl : subtitleUrl;
-      const subtitleR = await this.proxy<any>({
-        url: fullUrl,
-        method: "get",
-      });
-
-      const body: any[] | undefined = subtitleR?.body;
-      if (!body?.length) return {};
-
-      return {
-        origin: {
-          enableAutoScroll: true,
-          items: body.map((item) => ({
-            time: item.from,
-            text: [item.content.replace(/[♪♫♬]/g, "").trim()],
-          })),
-        },
-      };
-    } catch (e: any) {
-      console.warn(`[bilibili] 获取字幕失败: ${e?.message ?? e}`);
-      return {};
+    const { data, cid, duration } = await this.getVideoPart(ref);
+    const request: ProxyReq = {
+      url: PLAYER_V2_URL,
+      method: "get",
+      params: { bvid: ref.symbol, aid: data.aid, cid },
+    };
+    let playerR = await this.proxyWbi<any>(request);
+    // WBI 密钥可能在应用长时间运行后过期，只刷新并重试一次。
+    if (playerR?.code === -403) {
+      await this.refreshWbiKeys();
+      playerR = await this.proxyWbi<any>(request);
     }
+    if (playerR?.code !== 0 || !playerR.data) {
+      throw new Error(`Bilibili 字幕接口异常：${playerR?.message ?? "无字幕元数据"}`);
+    }
+    const player = playerR.data;
+    if (player.need_login_subtitle) {
+      throw new Error("Bilibili 字幕需要重新登录后获取");
+    }
+    if (player.bvid !== ref.symbol || String(player.aid) !== String(data.aid) || String(player.cid) !== String(cid)) {
+      throw new Error("Bilibili 字幕与当前视频或分 P 不匹配，已忽略");
+    }
+    const subtitles: BiliSubtitle[] | undefined = player.subtitle?.subtitles;
+    if (!Array.isArray(subtitles) || !subtitles.length) return {};
+
+    const candidates = subtitles
+      .filter((subtitle) => subtitle && typeof subtitle.subtitle_url === "string" && subtitle.subtitle_url.trim())
+      .sort((left, right) => subtitlePriority(left) - subtitlePriority(right));
+    let rejected = false;
+    for (const subtitle of candidates) {
+      try {
+        const subtitleUrl = normalizeProtocolRelative(subtitle.subtitle_url)!;
+        const url = new URL(subtitleUrl);
+        if (url.protocol !== "https:" && url.protocol !== "http:") {
+          throw new Error("字幕地址无效");
+        }
+        const subtitleR = await this.proxy<{ body?: unknown }>({
+          url: url.toString(),
+          method: "get",
+          // 字幕 CDN 使用签名地址，无需也不应转发 B 站登录 Cookie。
+          headers: { Cookie: "" },
+        });
+        const items = parseSubtitleBody(subtitleR?.body, duration);
+        if (items.length) return { origin: { enableAutoScroll: true, items } };
+      } catch {
+        // 本轨异常时尝试同一视频接口返回的其他轨道，不回退到旧接口。
+        rejected = true;
+      }
+    }
+    if (rejected) throw new Error("Bilibili 字幕下载失败或数据异常，已忽略，请稍后重试");
+    return {};
   }
 
   async checkSongPlayable(ref: SourceEntityRef): Promise<SongPlayable> {
     try {
-      const view = await this.proxy<any>({
-        url: VIEW_URL,
-        method: "get",
-        params: { bvid: ref.symbol },
-      });
-      const data = view?.data;
-      if (!data) return { playable: false, reason: "视频不存在" };
-      const p = (ref.extra as any)?.p as number | undefined;
-      const cid =
-        p !== undefined && Array.isArray(data.pages)
-          ? data.pages[p - 1]?.cid
-          : data.cid;
-      if (!cid) return { playable: false, reason: `找不到分 P ${p}` };
+      await this.getVideoPart(ref as SourceEntityRef<BiliExtra>);
       return { playable: true };
     } catch (e: any) {
       return { playable: false, reason: e?.message ?? String(e) };
@@ -650,7 +679,16 @@ class BilibiliSource extends MusicSource {
     }
     const bvMatch = input.match(/(BV[a-zA-Z0-9]+)/);
     if (bvMatch) {
-      return { sourceType: this.id, symbol: bvMatch[1], type: SourceEntityType.Song };
+      const page = new URL(input.trim(), "https://www.bilibili.com").searchParams.get("p");
+      if (page !== null && (!/^[1-9]\d*$/.test(page) || !Number.isSafeInteger(Number(page)))) {
+        throw new Error("Bilibili 分 P 必须为正整数");
+      }
+      return {
+        sourceType: this.id,
+        symbol: bvMatch[1],
+        type: SourceEntityType.Song,
+        ...(page !== null ? { extra: { p: Number(page) } } : {}),
+      };
     }
     return null;
   }
@@ -670,6 +708,33 @@ class BilibiliSource extends MusicSource {
       songCount: r.data.media_count,
     };
   }
+}
+
+/** 优先人工轨道；同类轨道中优先中文，避免依赖接口数组的顺序。 */
+function subtitlePriority(subtitle: BiliSubtitle): number {
+  const language = subtitle.lan ?? "";
+  const automatic = language.startsWith("ai-") || (subtitle.ai_type ?? 0) > 0 || subtitle.type === 1;
+  const chinese = /^(?:ai-)?zh(?:-|$)/i.test(language);
+  return (automatic ? 2 : 0) + (chinese ? 0 : 1);
+}
+
+function parseSubtitleBody(body: unknown, duration?: number): SongLyricItem[] {
+  if (!Array.isArray(body)) throw new Error("字幕正文无效");
+  const items: SongLyricItem[] = [];
+  // 接口时长为整数，字幕可能带小数，保留少量取整误差。
+  const maxTime = duration === undefined ? Infinity : duration + 2;
+  for (const entry of body) {
+    if (!entry || typeof entry !== "object") throw new Error("字幕条目无效");
+    const { from, to, content } = entry;
+    if (typeof from !== "number" || !Number.isFinite(from) || from < 0
+      || typeof to !== "number" || !Number.isFinite(to) || to < from || to > maxTime
+      || typeof content !== "string") {
+      throw new Error("字幕时间轴或正文异常");
+    }
+    const text = content.replace(/[♪♫♬]/g, "").trim();
+    if (text) items.push({ time: from, text: [text] });
+  }
+  return items.sort((left, right) => left.time - right.time);
 }
 
 /** 去掉搜索结果里的 <em class="keyword">xxx</em> 高亮标签 */

@@ -6,6 +6,12 @@
       name: 'Yumuzk',
       executableName: 'Yumuzk',
       icon: "./logo",
+      protocols: [
+        {
+          name: 'Yumuzk URL',
+          schemes: ['yumuzk'],
+        },
+      ],
       ignore: (filePath) => {
         const normalized = String(filePath).replace(/\\/g, '/');
         if (normalized.includes('/node_modules/')) {
@@ -30,6 +36,8 @@
 
           // 源码 / 构建中间产物 / 文档 / 杂项目录
           /^\/src(\/|$)/,
+          /^\/tests(\/|$)/,
+          /^\/dart_poc(\/|$)/,
           /^\/public(\/|$)/,
           /^\/out(\/|$)/,
           /^\/docs(\/|$)/,

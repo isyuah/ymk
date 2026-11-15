@@ -3,14 +3,6 @@
     <video
       ref="songSource"
       preload="auto"
-      autoplay
-      @loadeddata="whenLoadData"
-      @error="videoOnError"
-      @ended="playEnded"
-      @timeupdate="updateTime"
-      @volumechange="changeVolumeInfo"
-      @play="whenPlay"
-      @pause="whenPause"
     />
   </div>
 
@@ -36,7 +28,11 @@
                   @click="
                     () => {
                       playerStore.playlist.length > 0 &&
-                        playSongV2(playerStore.playlist[0], false, true, 0);
+                        playerController.play(playerStore.playlist[0], {
+                          queueIndex: 0,
+                          origin: PlayerCommandOrigin.UI,
+                          onUnplayable: UnplayableAction.Stay,
+                        });
                     }
                   "
                 >
@@ -61,7 +57,7 @@
               <Tooltip text="Shuffle Playlist">
                 <div
                   class="actionItem shuff"
-                  @click="shufflePlaylist"
+                  @click="playerController.shuffleQueue()"
                 >
                   <svg
                     data-v-fb557241=""
@@ -98,7 +94,11 @@
                     active: playerStore.config.indexInPlaylist === index,
                   }"
                   :data-song="song"
-                  @dblclick="playSongV2(song, false, true, index)"
+                  @dblclick="playerController.play(song, {
+                    queueIndex: index,
+                    origin: PlayerCommandOrigin.UI,
+                    onUnplayable: UnplayableAction.Stay,
+                  })"
                   @contextmenu.prevent="
                     showContextMenu({
                       items: [
@@ -181,7 +181,7 @@
           viewBox="0 0 1024 1024"
           xmlns="http://www.w3.org/2000/svg"
           p-id="1537"
-          @click="playPrevSong"
+          @click="playerController.previous(PlayerCommandOrigin.UI)"
         >
           <path
             d="M772.930954 40.644923L301.575877 512l471.355077 471.355077a23.809313 23.809313 0 0 1-33.671221 33.67122L251.069046 528.83561a23.809313 23.809313 0 0 1 0-33.67122L739.259733 6.973703a23.809313 23.809313 0 0 1 33.671221 33.67122z"
@@ -203,7 +203,7 @@
           version="1.1"
           xmlns="http://www.w3.org/2000/svg"
           p-id="6684"
-          @click="playerStore.config.status = 'pause'"
+          @click="playerController.pause(PlayerCommandOrigin.UI)"
         >
           <path
             d="M325.008696 0c-28.93913 0-51.2 22.26087-51.2 51.2l0 919.373913c0 28.93913 22.26087 51.2 51.2 51.2s51.2-22.26087 51.2-51.2L376.208696 53.426087C376.208696 24.486957 351.721739 0 325.008696 0zM698.991304 0c-28.93913 0-51.2 22.26087-51.2 51.2l0 919.373913c0 28.93913 22.26087 51.2 51.2 51.2s51.2-22.26087 51.2-51.2L750.191304 53.426087C752.417391 24.486957 727.930435 0 698.991304 0z"
@@ -219,7 +219,7 @@
           version="1.1"
           xmlns="http://www.w3.org/2000/svg"
           p-id="2003"
-          @click="playerStore.config.status = 'play'"
+          @click="playerController.resume(PlayerCommandOrigin.UI)"
         >
           <path
             d="M897.113042 467.478259 182.539132 8.904348C166.956523-2.226087 144.695654-2.226087 129.113045 6.678261c-15.582609 8.904348-26.713043 26.713043-26.713043 44.521739l0 919.373909c0 20.034783 11.130435 35.617391 26.713043 44.521739C138.017393 1021.773909 144.695654 1023.999996 153.600001 1023.999996c8.904348 0 20.034783-2.226087 28.93913-8.904348L897.113042 556.521737c15.582609-8.904348 24.486956-26.713043 24.486956-44.521739C921.599998 494.191302 912.695651 478.608694 897.113042 467.478259zM204.800001 877.078257 204.800001 146.921739 774.67826 511.999998 204.800001 877.078257z"
@@ -236,7 +236,7 @@
           version="1.1"
           xmlns="http://www.w3.org/2000/svg"
           p-id="1699"
-          @click="playNextSong"
+          @click="playerController.next(PlayerCommandOrigin.UI)"
         >
           <path
             d="M251.069046 983.355077l471.355077-471.355077L251.069046 40.644923A23.809313 23.809313 0 0 1 284.740267 6.973703l488.190687 488.190687a23.809313 23.809313 0 0 1 0 33.67122L284.740267 1017.026297A23.809313 23.809313 0 0 1 251.069046 983.355077z"
@@ -388,194 +388,52 @@
 </template>
 
 <script setup lang="ts">
-import {
-  onBeforeUnmount,
-  onMounted,
-  onUnmounted,
-  ref,
-  useTemplateRef,
-  watch,
-  watchEffect,
-} from "vue";
+import { onBeforeUnmount, onMounted, ref, useTemplateRef, watch, watchEffect } from "vue";
 import "@/assets/songlist.css";
-import { minmax, secondsToMmss, shuffleInPlace } from "@/utils/u";
-import emitter from "@/emitter";
-import { showMessage } from "@/utils/message";
+import { minmax, secondsToMmss } from "@/utils/u";
 import VirtualList from "@/components/VirtualList.vue";
 import { showContextMenu } from "@/utils/contextMenu";
 import { usePlayerStore } from "@/stores/modules/player";
 import { useRuntimeDataStore } from "@/stores/modules/runtimeData";
-import { useConfigStore } from "@/stores/modules/config";
-import { Creator } from "@/utils/blankCreator";
-import type { SongBase, SourceEntityRef } from "@/sources/musicSource";
-import { sourceRegistry } from "@/sources/registry";
-import { ToSourceEntityRef } from "@/sources/song";
+import {
+  PlayerCommandOrigin,
+  UnplayableAction,
+  playerController,
+} from "@/player/controller";
 import Tooltip from "@/components/Tooltip.vue";
 
-let songSource = ref<HTMLVideoElement>();
-let progressFill = ref<HTMLDivElement>();
-let progressChooseFill = ref<HTMLDivElement>();
-let progress_tooltip = ref<HTMLDivElement>();
-let volumeProgressFill = ref<HTMLDivElement>();
+const songSource = ref<HTMLVideoElement>();
+const progressChooseFill = ref<HTMLDivElement>();
+const progress_tooltip = ref<HTMLDivElement>();
+const songInformation = ref<HTMLDivElement>();
 const playerStore = usePlayerStore();
 const {
-  onUrlScheme,
-  playPauseStatusUpdate,
   onTrayControl_PlayPause,
   onTrayControl_PlaySong,
   toggleLyricWindow,
 } = window.ymkAPI;
 const runtimeData = useRuntimeDataStore();
-const config = useConfigStore();
-let songfaceImg = ref<HTMLImageElement>();
-let songInformation = ref<HTMLDivElement>();
-let keepCurrentTimeCausedByError = ref(-1);
 const showPlaylistSonglist = ref(false);
 const fullContainer = useTemplateRef("fullContainer");
-function isSameSong(a: SongBase | undefined, b: SongBase | undefined) {
-  return !!a && !!b && a.sourceType === b.sourceType && a.symbol === b.symbol;
-}
-function resolvePlaylistIndex(song: SongBase, playlistIndex?: number) {
-  if (
-    typeof playlistIndex === "number" &&
-    Number.isInteger(playlistIndex) &&
-    playlistIndex >= 0 &&
-    playlistIndex < playerStore.playlist.length &&
-    isSameSong(playerStore.playlist[playlistIndex], song)
-  ) {
-    return playlistIndex;
-  }
-
-  const refIndex = playerStore.playlist.indexOf(song);
-  if (refIndex !== -1) {
-    return refIndex;
-  }
-
-  return -1;
-}
-function shufflePlaylist() {
-  const nextPlaylist = shuffleInPlace([...playerStore.playlist]);
-  playerStore.playlist = nextPlaylist;
-
-  const currentOrigin = playerStore.currentSong?.origin;
-  playerStore.config.indexInPlaylist = currentOrigin
-    ? resolvePlaylistIndex(currentOrigin)
-    : -1;
-}
-function videoOnError(e: Event) {
-  console.log(e);
-  showMessage(JSON.stringify(e));
-  if (songSource.value) {
-    keepCurrentTimeCausedByError.value = songSource.value.currentTime;
-    playSongV2(
-      playerStore.currentSong!.origin,
-      false,
-      true,
-      playerStore.config.indexInPlaylist,
-    );
-  }
-}
-function whenLoadData() {
-  if (songSource.value && keepCurrentTimeCausedByError.value > -1) {
-    songSource.value.currentTime = keepCurrentTimeCausedByError.value;
-    keepCurrentTimeCausedByError.value = -1;
-  }
-}
-function whenPlay() {
-  playPauseStatusUpdate(true);
-  if (playerStore.config.status !== "play") {
-    playerStore.config.status = "play";
-  }
-}
-function whenPause() {
-  playPauseStatusUpdate(false);
-  if (playerStore.config.status !== "pause") {
-    playerStore.config.status = "pause";
-  }
-}
-function changeVolumeInfo() {
-  if (songSource.value) {
-    playerStore.config.volume = songSource.value.volume;
-    playerStore.config.volume = songSource.value.volume;
-    config.saveConfig();
-  }
-}
-function playEnded() {
-  const noEffectWhenNotPlayable = false;
-  if (playerStore.config.mode === "pause") {
-  } else if (!playerStore.playlist.length) {
-    songSource.value!.currentTime = 0;
-    songSource.value!.play();
-  } else if (playerStore.config.mode === "list") {
-    let si = playerStore.config.indexInPlaylist;
-    const nextIndex =
-      si < 0 || si === playerStore.playlist.length - 1 ? 0 : si + 1;
-    playSongV2(
-      playerStore.playlist[nextIndex],
-      false,
-      noEffectWhenNotPlayable,
-      nextIndex,
-    );
-  } else if (playerStore.config.mode === "rand") {
-    const randomIndex = Math.floor(Math.random() * playerStore.playlist.length);
-    playSongV2(
-      playerStore.playlist[randomIndex],
-      false,
-      noEffectWhenNotPlayable,
-      randomIndex,
-    );
-  } else if (playerStore.config.mode === "loop") {
-    songSource.value!.currentTime = 0;
-    songSource.value!.play();
-  }
-}
-function updateTime() {
-  if (songSource.value) {
-    let c = songSource.value.currentTime;
-    playerStore.config.progress = minmax(
-      (c / playerStore.config.duration) * 100,
-      0,
-      100,
-    );
-    playerStore.config.curTimeNum = c;
-    playerStore.config.curTime = secondsToMmss(c);
-    emitter.emit("updateActiveLrcIndex");
-  }
-}
 function changeProgress(e: MouseEvent) {
-  if (songSource.value) {
-    songSource.value.currentTime = minmax(
-      Math.round(
-        (playerStore.config.duration * e.clientX) / document.body.clientWidth,
-      ),
-      0,
-      playerStore.config.duration,
-    );
-  }
+  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  const progress = minmax((e.clientX - rect.left) / rect.width, 0, 1);
+  playerController.seek(playerStore.config.duration * progress, PlayerCommandOrigin.UI);
 }
 function changeProgressTip(e: MouseEvent) {
-  if (!progressChooseFill.value || !progress_tooltip.value) {
-    return;
-  }
+  if (!progressChooseFill.value || !progress_tooltip.value) return;
+  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  const progress = minmax((e.clientX - rect.left) / rect.width, 0, 1);
   progressChooseFill.value.style.display = "block";
+  progressChooseFill.value.style.width = `${progress * 100}%`;
   progress_tooltip.value.style.display = "block";
-  progress_tooltip.value.innerText = secondsToMmss(
-    minmax(
-      Math.round(
-        (playerStore.config.duration * e.clientX) / document.body.clientWidth,
-      ),
-      0,
-      playerStore.config.duration,
-    ),
-  );
+  progress_tooltip.value.innerText = secondsToMmss(playerStore.config.duration * progress);
   progress_tooltip.value.style.left =
     minmax(
       e.clientX - progress_tooltip.value.clientWidth / 2,
       2,
       document.body.clientWidth - progress_tooltip.value.clientWidth - 2,
     ) + "px";
-  progressChooseFill.value.style.width =
-    minmax((e.clientX / document.body.clientWidth) * 100, 0, 100) + "%";
 }
 function closeProgressTip() {
   if (!progressChooseFill.value || !progress_tooltip.value) {
@@ -584,221 +442,36 @@ function closeProgressTip() {
   progressChooseFill.value.style.display = "none";
   progress_tooltip.value.style.display = "none";
 }
-function changeVolume(e: any) {
-  let toVolume = minmax(
-    e.offsetX /
-      (document.querySelector(".play .volumeProgress") as HTMLDivElement)
-        .clientWidth,
-    0,
-    100,
-  );
-  if (songSource.value) {
-    songSource.value.volume = toVolume;
-  }
+function changeVolume(e: MouseEvent) {
+  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  const volume = minmax((e.clientX - rect.left) / rect.width, 0, 1);
+  playerController.setVolume(volume, PlayerCommandOrigin.UI);
 }
 watchEffect(() => {
-  if ("mediaSession" in navigator) {
-    navigator.mediaSession.metadata!.title =
-      playerStore.currentSong?.title ?? "";
-    navigator.mediaSession.metadata!.artist =
-      playerStore.currentSong?.singer ?? "";
-    navigator.mediaSession.metadata!.artwork = [
-      {
-        src: playerStore.currentSong?.pic ?? "",
-      },
-    ];
-  }
-});
-async function resolveToCurrentSong(song: SongBase) {
-  const ability = sourceRegistry.getSourceAbility(
-    song.sourceType,
-    "resolvePlayback",
-  );
-  if (!ability?.available) {
-    console.warn(`歌曲来源 ${song.sourceType} 不支持播放能力`);
-    showMessage(`歌曲来源 ${song.sourceType} 不支持播放能力`);
-    throw new Error(`歌曲来源 ${song.sourceType} 不支持播放能力`);
-  }
-  const songRef = ToSourceEntityRef(song);
-  const checkAbility = sourceRegistry.getSourceAbility(
-    song.sourceType,
-    "checkSongPlayable",
-  );
-  if (checkAbility?.available) {
-    let result = await checkAbility.invoke(songRef);
-    if (!result.playable) {
-      showMessage(`歌曲无法播放： ${result.reason}`);
-      if (playerStore.config.mode !== "loop") playNextSong();
-      throw new Error("歌曲无法播放");
-    }
-  }
-  return await ability.invoke(songRef);
-}
-async function playSongV2(
-  song: SongBase,
-  justTry: boolean = false,
-  noActionWhenNotPlayable = true,
-  playlistIndex?: number,
-) {
-  const idx = resolvePlaylistIndex(song, playlistIndex);
-  const queueSong = idx >= 0 ? playerStore.playlist[idx] : song;
-  const currentSong = Creator.currentSong(queueSong);
-  const r = await resolveToCurrentSong(queueSong);
-  Object.assign(currentSong, {
-    url: r.url,
-    pic: queueSong.pic || r.pic,
-    singer: queueSong.singer || r.singer,
-    title: queueSong.title || r.title,
+  if (!("mediaSession" in navigator)) return;
+  navigator.mediaSession.metadata = new MediaMetadata({
+    title: playerStore.currentSong?.title ?? "",
+    artist: playerStore.currentSong?.singer ?? "",
+    artwork: playerStore.currentSong?.pic ? [{ src: playerStore.currentSong.pic }] : [],
   });
-  const lyricRef: SourceEntityRef =
-    queueSong.lyricOverride ?? ToSourceEntityRef(queueSong);
-  const lrcAbility = sourceRegistry.getSourceAbility(
-    queueSong.sourceType,
-    "resolveLyric",
-  );
-  if (!lrcAbility?.available) {
-    console.warn(`歌曲来源 ${queueSong.sourceType} 不支持歌词能力`);
-    showMessage(`歌曲来源 ${queueSong.sourceType} 不支持歌词能力`);
-  } else {
-    currentSong.lyrics = await lrcAbility.invoke(lyricRef);
-  }
-  for (let langOption of playerStore.config.langPreferences) {
-    if (langOption in currentSong.lyrics) {
-      playerStore.config.lang = langOption;
-      break;
-    }
-  }
-  playerStore.config.indexInPlaylist = idx;
-  playerStore.currentSong = currentSong;
-}
-
-onUrlScheme((event: any, uri: any) => {
-  console.log("@urlScheme", event, uri);
-  const song = JSON.parse(decodeURIComponent(uri));
-  if ("type" in song) {
-    playSongV2(song, true);
-  }
 });
-
 function handleCloseCurrentPlaylistUI(e: MouseEvent) {
-  if (!fullContainer.value!.contains(e.target as Node))
+  if (fullContainer.value && !fullContainer.value.contains(e.target as Node))
     showPlaylistSonglist.value = false;
 }
-
-function changeVolumeTo(to: number) {
-  if (songSource.value) {
-    songSource.value.volume = to;
-  }
-}
-function changeCurTimeTo(to: number) {
-  if (songSource.value) {
-    songSource.value.currentTime = to;
-  }
-}
 function deleteSongInPlaylistSongList(index: number) {
-  if (index < 0 || index >= playerStore.playlist.length) {
-    return;
-  }
-  const currentIndex = playerStore.config.indexInPlaylist;
-  const nextPlaylist = playerStore.playlist.filter((_, i) => i !== index);
-  playerStore.playlist = nextPlaylist;
-  if (!nextPlaylist.length) {
-    playerStore.config.indexInPlaylist = -1;
-    return;
-  }
-  if (currentIndex === index) {
-    const nextIndex = Math.min(index, nextPlaylist.length - 1);
-    playSongV2(nextPlaylist[nextIndex], false, true, nextIndex);
-  } else if (index < currentIndex) {
-    playerStore.config.indexInPlaylist = currentIndex - 1;
-  }
-}
-function playPrevSong() {
-  const noEffectWhenNotPlayable = false;
-  if (
-    playerStore.config.mode === "list" ||
-    playerStore.config.mode === "" ||
-    playerStore.config.mode === "loop"
-  ) {
-    let si = playerStore.config.indexInPlaylist;
-    const prevIndex =
-      si <= 0 || si > playerStore.playlist.length - 1
-        ? playerStore.playlist.length - 1
-        : si - 1;
-    playSongV2(
-      playerStore.playlist[prevIndex],
-      false,
-      noEffectWhenNotPlayable,
-      prevIndex,
-    );
-  } else if (playerStore.config.mode === "rand") {
-    const randomIndex = Math.floor(Math.random() * playerStore.playlist.length);
-    playSongV2(
-      playerStore.playlist[randomIndex],
-      false,
-      noEffectWhenNotPlayable,
-      randomIndex,
-    );
-  }
-}
-function playNextSong() {
-  if (playerStore.config.mode === "loop") {
-    let si = playerStore.config.indexInPlaylist;
-    const nextIndex =
-      si < 0 || si === playerStore.playlist.length - 1 ? 0 : si + 1;
-    playSongV2(playerStore.playlist[nextIndex], false, false, nextIndex);
-  } else {
-    playEnded();
-  }
+  void playerController.removeQueueItem(index, PlayerCommandOrigin.UI);
 }
 onMounted(() => {
-  emitter.on(
-    "showPlayingSonglist",
-    (show: boolean) => (showPlaylistSonglist.value = show),
-  );
-  watch(
-    () => playerStore.config.volume,
-    (nv) => {
-      changeVolumeTo(minmax(playerStore.config.volume, 0, 1));
-    },
-    { immediate: true },
-  );
-  watch(
-    () => playerStore.currentSong?.url,
-    (nv) => {
-      if (nv) {
-        if (songSource.value) {
-          songSource.value.src = nv;
-          const listener = () => {
-            if (songSource.value) {
-              playerStore.config.duration = songSource.value.duration;
-              playerStore.config.durationTime = secondsToMmss(
-                songSource.value.duration,
-              );
-              playerStore.config.status = "play";
-            }
-            songSource.value?.removeEventListener("loadedmetadata", listener);
-          };
-          songSource.value.addEventListener("loadedmetadata", listener);
-        }
-      }
-    },
-  );
+  if (songSource.value) playerController.attachMedia(songSource.value);
   window.addEventListener("click", handleCloseCurrentPlaylistUI);
-  onTrayControl_PlayPause((_e: any, status: boolean) => {
-    if (!songSource.value) return;
-    if (status) {
-      playerStore.config.status = "play";
-    } else {
-      playerStore.config.status = "pause";
-    }
+  onTrayControl_PlayPause((_e: unknown, shouldPlay: boolean) => {
+    if (shouldPlay) void playerController.resume(PlayerCommandOrigin.Tray);
+    else playerController.pause(PlayerCommandOrigin.Tray);
   });
-  onTrayControl_PlaySong((_e: any, direction: string) => {
-    if (direction === "last") {
-      playPrevSong();
-    } else if (direction === "next") {
-      playNextSong();
-    }
+  onTrayControl_PlaySong((_e: unknown, direction: string) => {
+    if (direction === "last") void playerController.previous(PlayerCommandOrigin.Tray);
+    else if (direction === "next") void playerController.next(PlayerCommandOrigin.Tray);
   });
   window.addEventListener("keydown", keyDownEvent);
 });
@@ -810,44 +483,15 @@ function keyDownEvent(e: KeyboardEvent) {
     return;
   }
 
-  if (!songSource.value || !playerStore.currentSong?.title) return;
-  if (e.key === " ") {
-    e.preventDefault();
-    if (songSource.value.paused) {
-      playerStore.config.status = "play";
-    } else {
-      playerStore.config.status = "pause";
-    }
-  }
+  if (!playerStore.currentSong || e.key !== " ") return;
+  e.preventDefault();
+  void playerController.toggle(PlayerCommandOrigin.UI);
 }
 onBeforeUnmount(() => {
-  onBeforeUnmount(() => {
-    if (songSource.value) {
-      songSource.value.pause();
-      songSource.value.src = "";
-      songSource.value.load();
-    }
-  });
+  if (songSource.value) playerController.detachMedia(songSource.value);
   window.removeEventListener("keydown", keyDownEvent);
   window.removeEventListener("click", handleCloseCurrentPlaylistUI);
 });
-watch(
-  () => playerStore.config.status,
-  (nv) => {
-    if (!songSource.value) return;
-    if (nv === "play") {
-      try {
-        songSource.value.play();
-      } catch (e) {
-        console.warn(
-          "[Playbar] songSource .play() error: " + (e as Error)?.message || e,
-        );
-      }
-    } else if (nv === "pause") {
-      songSource.value.pause();
-    }
-  },
-);
 watch(
   () => playerStore.config.show_songface,
   (nv) => {
@@ -862,18 +506,6 @@ watch(
   },
   { immediate: true },
 );
-emitter.on("playSongV2", playSongV2);
-emitter.on("playPrevSong", playPrevSong);
-emitter.on("playNextSong", playNextSong);
-emitter.on("changeVolumeTo", changeVolumeTo);
-emitter.on("changeCurTimeTo", changeCurTimeTo);
-onUnmounted(() => {
-  emitter.off("playSongV2", playSongV2);
-  emitter.off("changeVolumeTo", playPrevSong);
-  emitter.off("playPrevSong", playPrevSong);
-  emitter.off("playNextSong", playNextSong);
-  emitter.off("changeCurTimeTo", changeCurTimeTo);
-});
 </script>
 
 <style scoped>

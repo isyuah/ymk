@@ -79,6 +79,14 @@ function loadPlugins() {
         })
     )
 }
+function onDeepLink(callback) {
+    const listener = (_event, rawUrl) => callback(rawUrl)
+    ipcRenderer.on('deep-link', listener)
+    return () => ipcRenderer.removeListener('deep-link', listener)
+}
+function markDeepLinkReady() {
+    ipcRenderer.send('deep-link-ready')
+}
 const apis = {
     onTrayControl_PlayPause,
     onTrayControl_PlaySong,
@@ -102,8 +110,8 @@ const apis = {
     offRestore: callback => ipcRenderer.off('restore', callback),
     offRefreshPlaylists: callback => ipcRenderer.off('refreshPlaylists', callback),
     offShowMessage: callback => ipcRenderer.off('showMessage', callback),
-    onUrlScheme: callback => ipcRenderer.on('urlScheme', callback),
-    offUrlScheme: callback => ipcRenderer.off('urlScheme', callback),
+    onDeepLink,
+    markDeepLinkReady,
     showImportPlaylistDialog,
     getCursorPos,
     getSpecificConfig,

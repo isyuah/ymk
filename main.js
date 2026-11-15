@@ -36,6 +36,29 @@ app.setName('yumuzk');
 
 let mainWindow = null;
 let lyricWindow = null;
+let deepLinkReady = false;
+const pendingDeepLinks = [];
+
+function findDeepLink(args) {
+    return args.find(arg => typeof arg === 'string' && arg.toLowerCase().startsWith('yumuzk://'));
+}
+
+function dispatchDeepLink(rawUrl) {
+    if (!rawUrl) return;
+    showMainWindow();
+    if (deepLinkReady && mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('deep-link', rawUrl);
+        return;
+    }
+    if (!pendingDeepLinks.includes(rawUrl)) pendingDeepLinks.push(rawUrl);
+}
+
+function flushDeepLinks() {
+    if (!deepLinkReady || !mainWindow || mainWindow.isDestroyed()) return;
+    for (const rawUrl of pendingDeepLinks.splice(0)) {
+        mainWindow.webContents.send('deep-link', rawUrl);
+    }
+}
 
 function showMainWindow() {
     if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -50,20 +73,28 @@ if (!gotTheLock) {
 } else {
     app.on('second-instance', (event, commandLine, _workingDirectory, _additionalData) => {
         showMainWindow();
-
-        const surl = commandLine.find(arg => arg.startsWith('yumuzk://'));
-        if (surl && mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send('urlScheme', surl.replace(/^yumuzk:\/\//, '').replace(/\/$/, ''));
-        }
+        dispatchDeepLink(findDeepLink(commandLine));
     })
+
+    app.on('open-url', (event, rawUrl) => {
+        event.preventDefault();
+        dispatchDeepLink(rawUrl);
+    });
 
     if (process.defaultApp) {
         if (process.argv.length >= 2) {
             app.setAsDefaultProtocolClient('yumuzk', process.execPath, [path.resolve(process.argv[1])])
-        }else {
-            app.setAsDefaultProtocolClient('yumuzk')
         }
+    } else {
+        app.setAsDefaultProtocolClient('yumuzk')
     }
+    dispatchDeepLink(findDeepLink(process.argv));
+
+    ipcMain.on('deep-link-ready', (event) => {
+        if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return;
+        deepLinkReady = true;
+        flushDeepLinks();
+    });
     // 两个服务：
     // 35652: 代理
     // 35653: 酷狗
@@ -112,6 +143,7 @@ if (!gotTheLock) {
 
 
     const createWindow = () => {
+        deepLinkReady = false;
         mainWindow = new BrowserWindow({
             menuBarVisible: false,
             titleBarStyle: 'hidden',
@@ -205,11 +237,15 @@ if (!gotTheLock) {
             }
         })
         mainWindow.on('restore', () => mainWindow.webContents.send('restore'))
+        mainWindow.webContents.on('did-start-loading', () => {
+            deepLinkReady = false;
+        });
 
         mainWindow.on('closed', () => {
             if (lyricWindow && !lyricWindow.isDestroyed()) {
                 lyricWindow.close();
             }
+            mainWindow = null;
         })
 
         initTray(mainWindow, app, __dirname)

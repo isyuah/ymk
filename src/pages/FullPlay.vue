@@ -110,7 +110,7 @@
             <div class="controlButtons">
               <div
                 class="playbutton play_last"
-                @click="emitter.emit('playPrevSong')"
+                @click="playerController.previous(PlayerCommandOrigin.UI)"
               >
                 <svg
                   t="1711336017191"
@@ -138,7 +138,7 @@
                   version="1.1"
                   xmlns="http://www.w3.org/2000/svg"
                   p-id="6684"
-                  @click="playerStore.config.status = 'pause'"
+                  @click="playerController.pause(PlayerCommandOrigin.UI)"
                 ><path
                   d="M325.008696 0c-28.93913 0-51.2 22.26087-51.2 51.2l0 919.373913c0 28.93913 22.26087 51.2 51.2 51.2s51.2-22.26087 51.2-51.2L376.208696 53.426087C376.208696 24.486957 351.721739 0 325.008696 0zM698.991304 0c-28.93913 0-51.2 22.26087-51.2 51.2l0 919.373913c0 28.93913 22.26087 51.2 51.2 51.2s51.2-22.26087 51.2-51.2L750.191304 53.426087C752.417391 24.486957 727.930435 0 698.991304 0z"
                   fill="currentColor"
@@ -152,7 +152,7 @@
                   version="1.1"
                   xmlns="http://www.w3.org/2000/svg"
                   p-id="2003"
-                  @click="playerStore.config.status = 'play'"
+                  @click="playerController.resume(PlayerCommandOrigin.UI)"
                 ><path
                   d="M897.113042 467.478259 182.539132 8.904348C166.956523-2.226087 144.695654-2.226087 129.113045 6.678261c-15.582609 8.904348-26.713043 26.713043-26.713043 44.521739l0 919.373909c0 20.034783 11.130435 35.617391 26.713043 44.521739C138.017393 1021.773909 144.695654 1023.999996 153.600001 1023.999996c8.904348 0 20.034783-2.226087 28.93913-8.904348L897.113042 556.521737c15.582609-8.904348 24.486956-26.713043 24.486956-44.521739C921.599998 494.191302 912.695651 478.608694 897.113042 467.478259zM204.800001 877.078257 204.800001 146.921739 774.67826 511.999998 204.800001 877.078257z"
                   fill="currentColor"
@@ -161,7 +161,7 @@
               </div>
               <div
                 class="playbutton play_next"
-                @click="emitter.emit('playNextSong')"
+                @click="playerController.next(PlayerCommandOrigin.UI)"
               >
                 <svg
                   t="1711336037990"
@@ -364,7 +364,6 @@
 </template>
 
 <script setup lang='ts'>
-import emitter from '@/emitter';
 import Progress from '@/components/Progress.vue';
 import { computed, nextTick, onMounted, reactive, ref, useTemplateRef, watch } from 'vue';
 import { minmax } from '@/utils/u';
@@ -375,6 +374,7 @@ import {usePlayerStore} from "@/stores/modules/player";
 import {useRuntimeDataStore} from "@/stores/modules/runtimeData";
 import { showMessage } from '@/utils/message';
 import {sourceRegistry} from "@/sources/registry";
+import {PlayerCommandOrigin, playerController} from "@/player/controller";
 const {isMinimized, onRestore, sendLyric} = window.ymkAPI;
 const runtimeData = useRuntimeDataStore()
 const player = usePlayerStore()
@@ -390,7 +390,10 @@ let lyricAutoScrollLockTimer: any = -2;
 const volumeProgressRef = useTemplateRef('volumeProgressRef')
 const LRC = computed(() => playerStore.currentSong?.lyrics?.[playerStore.config.lang] || {enableAutoScroll: false, items: []})
 function turnSongToSpecificLyric(lrcItem: SongLyricItem) {
-  emitter.emit('changeCurTimeTo', lrcItem.time + (playerStore.currentSong?.lyricConfig?.offset ?? 0))
+  playerController.seek(
+    lrcItem.time + (playerStore.currentSong?.lyricConfig?.offset ?? 0),
+    PlayerCommandOrigin.UI,
+  )
 }
 
 function resetLyricAutoScrollTimer(lock = true, time = 2500) {
@@ -403,11 +406,14 @@ function resetLyricAutoScrollTimer(lock = true, time = 2500) {
 }
 
 function changePlayProgress(targetProgress: number) {
-  emitter.emit('changeCurTimeTo',minmax(playerStore.config.duration * targetProgress, 0, playerStore.config.duration));
+  playerController.seek(
+    minmax(playerStore.config.duration * targetProgress, 0, playerStore.config.duration),
+    PlayerCommandOrigin.UI,
+  );
 }
 const volumeTip = useTemplateRef('volumeTip')
 function changeVolumeProgress(target: number, left: number, width: number) {
-  playerStore.config.volume = minmax(target, 0, 1)
+  playerController.setVolume(minmax(target, 0, 1), PlayerCommandOrigin.UI)
   nextTick(() => {
     const rect = volumeTip.value!.getBoundingClientRect()
     volumeTip.value!.style.transform = `translateX(${minmax(left - rect.width, 0, width)}px)`;
@@ -448,7 +454,7 @@ function toggleLyricLang(lang: string, sourceDisabled: boolean = false) {
   if (sourceDisabled) return;
   playerStore.config.lang = lang;
 }
-emitter.on('updateActiveLrcIndex', updateHighlightedIndex)
+watch(() => playerStore.config.curTimeNum, () => updateHighlightedIndex())
 async function freshLrcElement(force = false) {
   if (!LRC.value) return;
   if (!force && lyricAutoScrollLock) return;

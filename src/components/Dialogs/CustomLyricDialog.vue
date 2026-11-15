@@ -17,7 +17,7 @@
           v-model="symbol"
           type="text"
           class="fieldInput"
-          placeholder="歌曲 ID / Hash"
+          placeholder="歌曲 ID / Hash / B站视频链接（可带 p）"
           @keyup.enter="confirm"
         >
       </div>
@@ -50,6 +50,7 @@ import { ref, computed } from 'vue'
 import type { SongBase, RuntimePlaylist, SourceEntityRef } from '@yumuzk/plugin-api'
 import { SourceEntityType } from '@yumuzk/plugin-api'
 import { sourceRegistry } from '@/sources/registry'
+import { ToSourceEntityRef } from '@/sources/song'
 import { showMessage } from '@/utils/message'
 import DSelect from '@/components/DSelect.vue'
 
@@ -74,10 +75,23 @@ async function confirm() {
     const source = sourceRegistry.sources.get(props.data.sourceType)
     const ability = source?.getAvailability('customizeLyric')
     if (ability?.available) {
-      const ref: SourceEntityRef = {
+      const input = symbol.value.trim()
+      const parseAbility = sourceRegistry.sources.get(sourceType.value)?.getAvailability('parseLink')
+      // 纯数字在这个对话框中表示歌曲 ID，不能使用来源的“数字视为歌单”规则。
+      const parsed = parseAbility?.available && !/^\d+$/.test(input)
+        ? await parseAbility.invoke(input)
+        : null
+      if (parsed && parsed.type !== SourceEntityType.Song) {
+        throw new Error('请选择歌曲或视频链接，不能使用歌单链接')
+      }
+      const ref: SourceEntityRef = parsed ?? {
         sourceType: sourceType.value,
-        symbol: symbol.value.trim(),
+        symbol: input,
         type: SourceEntityType.Song,
+      }
+      const previousRef = props.data.song.lyricOverride ?? ToSourceEntityRef(props.data.song)
+      if (ref.extra === undefined && ref.sourceType === previousRef.sourceType && ref.symbol === previousRef.symbol) {
+        ref.extra = previousRef.extra
       }
       await ability.invoke(props.data.song, props.data.playlist, ref)
       props.data.onConfirm?.(ref)

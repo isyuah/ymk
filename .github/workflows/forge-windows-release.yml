@@ -45,6 +45,12 @@ jobs:
       - name: Build SDK
         run: pnpm sdk:build
 
+      - name: Type check
+        run: pnpm type-check
+
+      - name: Regression tests
+        run: pnpm test
+
       - name: Build renderer (Vite)
         run: pnpm build-only
 

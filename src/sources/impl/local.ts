@@ -117,6 +117,8 @@ class LocalSource extends MusicSource {
           if (entry.kind === 'inlineSongs') {
             const target = entry.songs.find((s: any) =>
               s.sourceType === song.sourceType && s.symbol === song.symbol
+              && (s.sourceType !== 'bilibili'
+                || (s.extra?.p ?? 1) === ((song.extra as { p?: number })?.p ?? 1))
             );
             if (target) target.lyricOverride = lyricRef;
           }

@@ -18,6 +18,7 @@ import NeteaseSource from '@/sources/impl/netease'
 import BilibiliSource from '@/sources/impl/bilibili'
 import LocalSource from '@/sources/impl/local'
 import KugouSource from '@/sources/impl/kugou'
+import {startDeepLinkService} from '@/protocol/deepLinkService'
 
 app.use(FloatingVue)
 app.use(router)
@@ -47,4 +48,7 @@ for (const plugin of plugins) {
   await sourceRegistry.register((await import( /* @vite-ignore */ plugin.url)).default)
 }
 
+// 路由组件加载完成后再挂载，确保 Playbar 的 onMounted 已绑定媒体元素。
+await router.isReady();
 app.mount("#app");
+startDeepLinkService();

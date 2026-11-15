@@ -36,8 +36,8 @@ export interface ymkInterface {
   offRestore: (callback: (value: any) => void) => void;
   offRefreshPlaylists: (callback: () => void) => void;
   offShowMessage: (callback: (m: any) => void) => void;
-  onUrlScheme: (callback: (event: any, ...args: any) => void) => void;
-  offUrlScheme: (callback: (event: any) => void) => void;
+  onDeepLink: (callback: (rawUrl: string) => void) => () => void;
+  markDeepLinkReady: () => void;
   showImportPlaylistDialog: () => Promise<any>;
   getCursorPos: () => Promise<{left: number; top: number}>;
   getSpecificConfig: (fn: string) => Promise<any>;

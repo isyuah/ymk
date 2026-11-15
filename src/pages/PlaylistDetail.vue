@@ -127,6 +127,7 @@ import {sourceRegistry} from "@/sources/registry";
 import type {LoadedPlaylist} from "@/sources/playlist";
 import type {SongBase} from "@/sources/musicSource";
 import type {DisplayMode} from "@/utils/v2/playlist";
+import {PlayerCommandOrigin, UnplayableAction, playerController} from "@/player/controller";
 const router = useRouter();
 const runtimeData = useRuntimeDataStore()
 const player = usePlayerStore()
@@ -259,20 +260,28 @@ function cloneSongs(songs: SongBase[]) {
 }
 
 function playAll() {
-  player.playlist = cloneSongs(runtimeData.currentPlaylist!.songs)
+  playerController.setQueue(cloneSongs(runtimeData.currentPlaylist!.songs))
   if (!player.playlist.length) {
     return;
   }
   if (player.config.mode === 'rand') {
     const index = Math.floor(Math.random() * (player.playlist.length));
-    emitter.emit('playSongV2', player.playlist[index], false, true, index)
+    void playerController.play(player.playlist[index], {
+      queueIndex: index,
+      origin: PlayerCommandOrigin.UI,
+      onUnplayable: UnplayableAction.Stay,
+    })
   }else {
-    emitter.emit('playSongV2',player.playlist[0], false, true, 0)
+    void playerController.play(player.playlist[0], {
+      queueIndex: 0,
+      origin: PlayerCommandOrigin.UI,
+      onUnplayable: UnplayableAction.Stay,
+    })
   }
 }
 
 function playSong(song: SongBase) {
-    emitter.emit('playSongV2', song);
+    void playerController.play(song, {origin: PlayerCommandOrigin.UI});
 }
 
 </script>
