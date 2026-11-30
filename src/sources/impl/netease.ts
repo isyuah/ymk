@@ -24,12 +24,37 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+// eapi 会交叉校验 UA 与请求头里的 os/appver。库默认发 iPhone UA 却始终带 PC 身份，
+// 播放取址因此经常被 -460 风控；这里统一成与 PC 身份匹配的桌面客户端 UA。
+const NETEASE_DESKTOP_UA =
+  'Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 Chrome/91.0.4472.164 NeteaseMusicDesktop/3.1.17.204416';
+
+class NeteaseAPIError extends Error {
+  readonly code: number | string | undefined;
+
+  constructor(method: string, code: number | string | undefined, message: string) {
+    super(message);
+    this.name = 'NeteaseAPIError';
+    this.code = code;
+  }
+}
+
 function neteaseAPIError(method: string, response: Record<string, unknown>, fallback = '接口请求失败') {
-  const code = typeof response.code === 'number' || typeof response.code === 'string'
-    ? ` (${response.code})` : '';
+  const rawCode = response.code;
+  const code = typeof rawCode === 'number' || typeof rawCode === 'string' ? rawCode : undefined;
+  const suffix = code === undefined ? '' : ` (${code})`;
   const message = [response.message, response.msg]
     .find((value): value is string => typeof value === 'string' && !!value.trim()) ?? fallback;
-  return new Error(`[netease] ${method}${code}：${message}`);
+  return new NeteaseAPIError(method, code, `[netease] ${method}${suffix}：${message}`);
+}
+
+// -460 是网易云的风控拦截，通常是客户端身份不一致触发的。
+function isRiskControlError(error: unknown): error is NeteaseAPIError {
+  return error instanceof NeteaseAPIError && Number(error.code) === -460;
+}
+
+function isRiskControlBody(body: unknown): boolean {
+  return isRecord(body) && Number(body.code) === -460;
 }
 
 class NeteaseSource extends MusicSource {
@@ -40,7 +65,12 @@ class NeteaseSource extends MusicSource {
       return async (...args: any[]) => {
         const cookie = this.ctx.storage.get<string>('auth');
         const method = String(prop);
-        const resp = await window.NeteaseAPI.call(method, { cookie, timestamp: (new Date()).getTime(), ...args[0] });
+        const resp = await window.NeteaseAPI.call(method, {
+          cookie,
+          ua: NETEASE_DESKTOP_UA,
+          timestamp: (new Date()).getTime(),
+          ...args[0]
+        });
         if (!isRecord(resp)) throw new Error(`[netease] ${method}：接口响应格式异常`);
         if (resp.error === true) throw neteaseAPIError(method, resp);
         if (!isRecord(resp.body)) throw new Error(`[netease] ${method}：接口响应正文异常`);
@@ -405,20 +435,37 @@ class NeteaseSource extends MusicSource {
     }
   }
 
+  private async fetchPlaybackUrl(id: string): Promise<{ body: Record<string, unknown>; viaFallback: boolean }> {
+    try {
+      const body = await this.API.song_url_v1({
+        id,
+        level: 'exhigh',
+      });
+      if (!isRiskControlBody(body)) return { body, viaFallback: false };
+    } catch (error) {
+      if (!isRiskControlError(error)) throw error;
+    }
+
+    // eapi 网关比 Web API 更严格，风控时改用明文 api 通道重试一次。
+    const body = await this.API.song_url_v1({
+      id,
+      level: 'exhigh',
+      crypto: 'api',
+    });
+    return { body, viaFallback: true };
+  }
+
   async resolvePlayback(song: SongBase): Promise<ResolvedPlayback> {
     const [detailR, urlR] = await Promise.allSettled([
       this.API.song_detail({
         ids: song.symbol.toString()
       }),
-      this.API.song_url_v1({
-        id: song.symbol,
-        level: 'exhigh',
-      })
+      this.fetchPlaybackUrl(song.symbol)
     ])
     if (urlR.status === 'rejected') {
       throw new Error(`[${this.id}] 播放链接获取失败: ${urlR.reason instanceof Error ? urlR.reason.message : urlR.reason}`)
     }
-    const urlBody: Record<string, unknown> = urlR.value;
+    const { body: urlBody, viaFallback } = urlR.value;
     if (urlBody.code !== 200) throw neteaseAPIError('song_url_v1', urlBody);
     if (!Array.isArray(urlBody.data)) throw new Error('[netease] song_url_v1：播放地址响应格式异常');
     const urlD: unknown = urlBody.data[0];
@@ -428,6 +475,10 @@ class NeteaseSource extends MusicSource {
     }
     if (typeof urlD.url !== 'string' || !urlD.url.trim()) {
       throw new Error(`[netease] song_url_v1：歌曲 #${song.symbol} 暂无可用播放地址，请确认歌曲在网易云中可播放`);
+    }
+    // 兜底通道只拿到试听片段时说明账号仍在风控中，不能当作完整播放。
+    if (viaFallback && urlD.freeTrialInfo != null) {
+      throw new Error(`[netease] song_url_v1：网易云正在校验网络环境，仅返回试听片段，请稍后重试`);
     }
 
     // 播放地址有效时，详情加载失败只影响补充信息，不应阻断播放。

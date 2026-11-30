@@ -150,3 +150,66 @@ test('the player continues through a detail failure and handles a failed playbac
     }
   }
 });
+
+test('every NetEase request carries the desktop UA matching the PC identity', async () => {
+  const calls = [];
+  const capture = (method, result) => async args => {
+    calls.push({ method, args });
+    return result;
+  };
+  const { source } = await makeSource({
+    song_detail: capture('song_detail', response({ code: 200, songs: [{ id: 123, name: 'remote title', ar: [{ name: 'remote singer' }], al: { picUrl: 'remote cover' } }] })),
+    song_url_v1: capture('song_url_v1', response({ code: 200, data: [{ id: 123, code: 200, url: audioUrl }] })),
+  });
+  await source.resolvePlayback(song);
+  assert.equal(calls.length, 2);
+  for (const { method, args } of calls) {
+    assert.match(args.ua, /^Mozilla\/5\.0 \(Windows NT 10\.0; WOW64\).*NeteaseMusicDesktop\/3\.1\.17\.204416$/, method);
+  }
+});
+
+test('risk control on eapi retries the playback URL once through the Web API', async () => {
+  const calls = [];
+  const { source } = await makeSource({ song_url_v1: async args => {
+    calls.push(args);
+    if (args.crypto === 'api') return response({ code: 200, data: [{ id: 123, code: 200, url: audioUrl }] });
+    return response({ code: -460, message: 'risk control' });
+  } });
+  assert.deepEqual(await source.resolvePlayback(song), {
+    url: audioUrl, title: 'remote title', singer: 'remote singer', pic: 'remote cover',
+  });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].crypto, 'api');
+});
+
+test('risk control delivered as an IPC error also falls back once', async () => {
+  const calls = [];
+  const { source } = await makeSource({ song_url_v1: async args => {
+    calls.push(args);
+    if (args.crypto === 'api') return response({ code: 200, data: [{ id: 123, code: 200, url: audioUrl }] });
+    throw { status: 400, body: { code: -460, message: 'risk control' } };
+  } });
+  assert.equal((await source.resolvePlayback(song)).url, audioUrl);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].crypto, 'api');
+});
+
+test('a fallback response that only returns a trial snippet is still treated as risk control', async () => {
+  const { source } = await makeSource({ song_url_v1: async args => {
+    if (args.crypto === 'api') {
+      return response({ code: 200, data: [{ id: 123, code: 200, url: audioUrl, freeTrialInfo: { start: 0, end: 30 } }] });
+    }
+    return response({ code: -460, message: 'risk control' });
+  } });
+  await assert.rejects(source.resolvePlayback(song), /试听片段/);
+});
+
+test('non-risk-control failures do not retry through the Web API', async () => {
+  const calls = [];
+  const { source } = await makeSource({ song_url_v1: async args => {
+    calls.push(args);
+    return { status: 400, body: { code: -462, msg: 'request blocked' } };
+  } });
+  await assert.rejects(source.resolvePlayback(song), /-462/);
+  assert.equal(calls.length, 1);
+});

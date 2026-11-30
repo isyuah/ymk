@@ -3,6 +3,8 @@ import type * as NeteaseAPI from 'NeteaseCloudMusicApi';
 // IPC 传输音质字符串，SDK 的 const enum 没有对应的运行时对象。
 type NeteasePlaybackParams = Omit<Parameters<typeof NeteaseAPI.song_url_v1>[0], 'level'> & {
   level: `${NeteaseAPI.SoundQualityType}`;
+  // eapi 被风控时切到明文 api 通道（interface.music.163.com）兜底。
+  crypto?: 'api';
 };
 
 declare global {
